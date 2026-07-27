@@ -22,10 +22,11 @@ export const CommandId = {
     StreamStart: 10,
     StreamStop: 11,
     SetLogVars: 12,
-    RawKwp: 13,
-    RawDump: 14,
-    SetHeartbeat: 15,
-    SetBaud: 16,
+    DumpMemory: 13,
+    RawKwp: 14,
+    RawDump: 15,
+    SetHeartbeat: 16,
+    SetBaud: 17,
 } as const;
 export type CommandId = (typeof CommandId)[keyof typeof CommandId];
 

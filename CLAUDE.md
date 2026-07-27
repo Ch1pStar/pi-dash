@@ -10,10 +10,13 @@ Two halves live here:
 - **`server/`** — the bridge: ECU frames in, dashboard data out. Has its own
   [README](server/README.md) with operational detail.
 
-**Status (2026-07-26): works end to end on replayed data.** The dashboard renders
-live gauges from the bridge, verified in a real browser, including lambda and
-EGT. The one link never exercised is the physical wire between the Pico and the
-Pi — see [Verified vs not](#verified-vs-not).
+**Status (2026-07-27): works end to end on replayed data.** The dashboard renders live
+gauges from the bridge, verified in a real browser: speed, RPM, coolant, voltage, throttle,
+AFR, EGT, boost, IAT and knock. 21 variables are logged at 30Hz.
+
+**The one link never exercised is the physical wire between the Pico and the Pi.** Framing
+is proven on both sides in software; no byte has crossed GP0/GP1. See
+[Verified vs not](#verified-vs-not).
 
 ## The wider system
 
@@ -159,7 +162,14 @@ in `DigiFiz.ts`: RPM 0–7000, water temp 50–120 °C, voltage 11–18 V, throt
   installed from Windows and is then used from WSL (or vice versa). The symptom
   is `MODULE_NOT_FOUND` for `@rollup/rollup-*`. A clean `npm install` on the
   platform you are building from fixes it.
-- **This is not a git repository** (as of 2026-07-26). Worth `git init`.
+- **`src/commands.ts` mirrors the firmware's `CommandId` enum by value, and nothing
+  checks it.** Insert an entry mid-enum in `k_line_kwp/src/host/command.h` and every
+  opcode after it shifts; the bridge then silently asks the Pico to do the wrong thing.
+  This already happened once, when `CMD_DUMP_MEMORY` was added. If commands start
+  misbehaving after a firmware change, check this first.
+- **The `.ecu` file is a *logging* artifact.** It is ME7Info's pattern-match of a generic
+  `me7_std.map` against the flash image, listing nameable measurement variables. Do not
+  read it as a memory map — it says nothing about what else occupies ECU RAM.
 
 ## Sample rate budget
 
@@ -269,7 +279,8 @@ Verified, and re-checkable with `cd server && npm run verify` (85 checks):
    `--kiosk`), plus `enable_uart=1` and disabling the serial *login shell* on the
    Pi, or getty will hold the port. Check `chrome://gpu` shows hardware
    acceleration; software rasterisation makes PIXI feel bad on a Pi.
-6. **Frontend interpolation** between 20 Hz samples if the stepping looks poor.
+6. **Boost as a gauge, not just digits.** `plsol` (target) alongside `pvdkds_w` (actual)
+   on one bar would show boost control working or not at a glance.
 
 ## Why PixiJS
 
