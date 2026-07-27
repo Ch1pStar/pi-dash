@@ -68,6 +68,13 @@ export const commands = {
     readLog: () => frame(CommandId.ReadLog),
     streamStop: () => frame(CommandId.StreamStop),
 
+    // Diagnostics, for the service screen. The Pico turns each of these into one
+    // KWP request and forwards the reply verbatim as a RESPONSE frame - it does
+    // not decode them, which is why server/src/dtc.ts exists.
+    ecuId: () => frame(CommandId.EcuId),
+    readDtcs: () => frame(CommandId.ReadDtcs),
+    clearDtcs: () => frame(CommandId.ClearDtcs),
+
     /** intervalMs 0 means "as fast as the K-line allows". */
     streamStart: (intervalMs: number) => frame(CommandId.StreamStart, be32(intervalMs)),
 

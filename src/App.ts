@@ -1,6 +1,8 @@
 import { Application } from 'pixi.js';
 import { DigiFiz } from './dash/DigiFiz';
 import { DataClient } from "./DataClient";
+import { ServiceClient } from './service/ServiceClient';
+import { ServiceScreen } from './service/ServiceScreen';
 
 declare global {
     interface Window {
@@ -12,6 +14,7 @@ export class App extends Application
  {
     private dash!: DigiFiz;
     private dataClient!: DataClient;
+    private serviceScreen!: ServiceScreen;
 
     async init() {
         await super.init({
@@ -38,20 +41,31 @@ export class App extends Application
         this.initDataClient();
     }
 
-    private initDataClient() {        
+    private initDataClient() {
         const dash = this.dash;
         const dataClient = new DataClient({
             connectionStatusCallback: (value) => this.dash.setConnStatus(value),
+            // 1:1 with DASH_SLOTS in server/src/config.ts, cpuLoad included -
+            // the dash has no gauge for it, but the service screen lists every
+            // channel and a short list here would silently drop the tail.
             ecuVarsConfig: [
                 'speed', 'rpm', 'waterTemp', 'voltage', 'throttle', 'load',
                 'boostAbs', 'boostTarget', 'baro', 'lambda', 'egt', 'iat',
                 'timing', 'knock1', 'knock4', 'knock2', 'knock3', 'injTime',
-                'wastegate', 'maf',
+                'wastegate', 'maf', 'cpuLoad',
             ],
         });
 
         this.dataClient = dataClient;
+
+        // The service screen is DOM over the canvas and drives itself from the
+        // same ticker, so it costs nothing while closed.
+        this.serviceScreen = new ServiceScreen(dataClient, new ServiceClient(dataClient));
+        this.serviceScreen.init();
+
         this.ticker.add((ticker) => {
+            this.serviceScreen.update(ticker.deltaMS);
+
             if(!dataClient.isConnected || !dataClient.hasData) {
                 dash.setActive(false);
                 return;

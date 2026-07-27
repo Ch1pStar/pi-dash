@@ -13,6 +13,9 @@ import { DASH_SLOTS, ECU_FILE, LOGGED_VARS, SERVER_ROOT, SLOT_SOURCE } from '../
 import { addressBytes, loadEcuFile, toPhysical } from '../ecu.ts';
 import { encodeFrame, ProtoDecoder, ProtoType } from '../proto.ts';
 import { SampleDecoder, toDashFrame } from '../sample.ts';
+import { formatDtcCode, parseDtcs } from '../dtc.ts';
+import { MockControl } from '../control.ts';
+import { describeSlots } from '../slots.ts';
 
 let checks = 0;
 let failures = 0;
@@ -231,10 +234,80 @@ function verifySweep(): void {
     }
 }
 
+// --- 4. the service channel -------------------------------------------------
+
+async function verifyService(): Promise<void> {
+    console.log('\n-- service channel --');
+
+    // A 0x18 reply body as the firmware forwards it: [count] then [hi][lo][status]
+    // per code. These are the bench ECU's real faults, so the codes are the ones
+    // this project has actually seen on a screen.
+    const reply = unhex('06' + '011361' + '011861' + '056262' + '060024' + '068564' + '0238e1');
+    const report = parseDtcs(reply);
+
+    check(report.reported === 6, 'DTC reply reports 6 codes');
+    check(!report.truncated, 'DTC reply is not truncated');
+    check(report.dtcs.map((dtc) => dtc.code).join(' ') === 'P0113 P0118 P0562 P0600 P0685 P0238',
+          'the bench fault codes decode to their J2012 names',
+          report.dtcs.map((dtc) => dtc.code).join(' '));
+    check(report.dtcs[0].description === 'Intake Air Temperature Sensor 1 Circuit High',
+          'P0113 gets its description');
+    check(report.dtcs[3].state.startsWith('stored, not present'),
+          'status 0x24 is history, not active', report.dtcs[3].state);
+    check(report.dtcs[3].symptom === 'no signal', 'status 0x24 symptom is "no signal"');
+    check(report.dtcs[5].milOn && !report.dtcs[0].milOn,
+          'the MIL bit (0x80) is read per code');
+    check(report.dtcs[0].testComplete, 'bit 0x10 clear means the test completed');
+
+    // The letter comes from the top two bits of the high byte, not from the
+    // printed digits - getting this backwards would turn U-codes into P-codes.
+    check(formatDtcCode(0x01, 0x13) === 'P0113', 'P from bits 00');
+    check(formatDtcCode(0x41, 0x13) === 'C0113', 'C from bits 01');
+    check(formatDtcCode(0x81, 0x13) === 'B0113', 'B from bits 10');
+    check(formatDtcCode(0xc1, 0x13) === 'U0113', 'U from bits 11');
+
+    // A short reply must not be read past its end, and must say so.
+    const truncated = parseDtcs(unhex('06011361'));
+    check(truncated.dtcs.length === 1 && truncated.reported === 6 && truncated.truncated,
+          'a truncated DTC reply yields only the codes actually present');
+    check(parseDtcs(new Uint8Array(0)).truncated, 'an empty DTC reply is reported as truncated');
+    check(parseDtcs(unhex('00')).dtcs.length === 0, '"no faults stored" decodes as zero codes');
+
+    // Replay-mode answers must be the same shape as real ones - that is the
+    // whole point of routing them through the real decoder.
+    const mock = new MockControl();
+    const mockDtcs = await mock.run('read-dtcs', {});
+    check(mockDtcs.ok && (mockDtcs.data as any).dtcs.length === 6,
+          'mock read-dtcs returns the bench set');
+    check((mockDtcs.data as any).mock === true, 'mock answers are tagged as mock');
+    const cleared = await mock.run('clear-dtcs', {});
+    check(cleared.ok, 'mock clear-dtcs succeeds');
+    check(((await mock.run('read-dtcs', {})).data as any).dtcs.length === 0,
+          'mock read after clear returns nothing');
+    check(!(await mock.run('nonsense', {})).ok, 'an unknown operation is refused');
+
+    // Slot metadata: one entry per Float32Array slot, in slot order.
+    const ecu = loadEcuFile(ECU_FILE);
+    const slots = describeSlots(ecu);
+    check(slots.length === DASH_SLOTS.length, 'one slot description per dash slot');
+    check(slots.every((slot, i) => slot.slot === DASH_SLOTS[i]), 'slot descriptions stay in order');
+    check(slots.every((slot) => slot.source === SLOT_SOURCE[slot.slot as never]),
+          'each slot names the .ecu variable it comes from');
+
+    const decimalsOf = (slot: string) => slots.find((s) => s.slot === slot)?.decimals;
+    check(decimalsOf('speed') === 0, 'speed (1.25 km/h per bit) shows no decimals',
+          `got ${decimalsOf('speed')}`);
+    check(decimalsOf('rpm') === 1, 'rpm (0.25 per bit) shows one decimal',
+          `got ${decimalsOf('rpm')}`);
+    check(decimalsOf('lambda') === 3, 'lambda shows three decimals',
+          `got ${decimalsOf('lambda')}`);
+}
+
 console.log('=== pi-dash bridge verification ===');
 verifyFraming();
 verifyScaling();
 verifySweep();
+await verifyService();
 
 console.log(
     failures === 0

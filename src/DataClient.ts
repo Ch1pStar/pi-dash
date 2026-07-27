@@ -9,6 +9,25 @@
  */
 export const STOICH_AFR = 14.7;
 
+/** One Float32Array slot, as the bridge describes it in its hello message. */
+export interface SlotInfo {
+    slot: string;
+    source: string;
+    label: string;
+    unit: string;
+    comment: string;
+    size: number;
+    decimals: number;
+}
+
+export interface BridgeInfo {
+    mock: boolean;
+    source: string;
+    ecuFile: string;
+    rateMs: number;
+    slots: SlotInfo[];
+}
+
 /**
  * Receives dash data from the bridge (see server/) over a WebSocket.
  *
@@ -17,6 +36,11 @@ export const STOICH_AFR = 14.7;
  * layout from the same list (server/src/config.ts, DASH_SLOTS), so the two must
  * agree - which is why the getters below look their index up by name instead of
  * hardcoding it.
+ *
+ * The same socket also carries JSON *text* messages in both directions - the
+ * service screen's request/response channel, plus the bridge's own hello, log
+ * and event lines. Binary stays sample data and nothing else, so the two never
+ * have to be told apart by inspecting content.
  */
 export class DataClient {
 
@@ -36,12 +60,20 @@ export class DataClient {
     private shouldReconnect: boolean = true;
     private receivedData: boolean = false;
 
+    /** What the bridge said about itself, once its hello has arrived. */
+    private bridge: BridgeInfo | null = null;
+    private fallbackSlots: SlotInfo[] | null = null;
+    private samplesReceived: number = 0;
+
     public dataUpdateCallback: (data: any) => void = (data: any) => {};
     public connectionStatusCallback: (status: boolean) => void = (status: boolean) => {};
+    /** Every JSON message from the bridge, hello included. */
+    public controlMessageCallback: (message: any) => void = (message: any) => {};
 
     constructor(options: {
         dataUpdateCallback?: (data: any) => void;
         connectionStatusCallback?: (status: boolean) => void;
+        controlMessageCallback?: (message: any) => void;
         ecuVarsConfig: Array<string>;
     }) {
         this.ecuVarsConfig = options.ecuVarsConfig || this.ecuVarsConfig;
@@ -49,6 +81,7 @@ export class DataClient {
 
         this.dataUpdateCallback = options.dataUpdateCallback || this.dataUpdateCallback;
         this.connectionStatusCallback = options.connectionStatusCallback || this.connectionStatusCallback;
+        this.controlMessageCallback = options.controlMessageCallback || this.controlMessageCallback;
 
         this.connect();
     }
@@ -80,7 +113,26 @@ export class DataClient {
 
     private onMessage(event: MessageEvent) {
         const data = event.data;
+
+        // Text is the control channel, never sample data. Handling it here
+        // rather than in the binary path matters: `new Float32Array("...")`
+        // yields an empty array, which would look exactly like a lost stream and
+        // blank the dash.
+        if (typeof data === 'string') {
+            this.onControlMessage(data);
+            return;
+        }
+
         const values = new Float32Array(data);
+
+        // The bridge may carry slots this dash has no name for (cpuLoad was one
+        // for a while). Keep them: the service screen shows every channel, and
+        // dropping them here would be silent.
+        if (values.length > this.serverData.length) {
+            const grown = new Float32Array(values.length).fill(-1);
+            grown.set(this.serverData, 0);
+            this.serverData = grown;
+        }
 
         // Copy only what both sides agree on. Float32Array.set throws if the
         // source is longer than the destination, and one oversized message
@@ -91,7 +143,28 @@ export class DataClient {
         }
 
         this.receivedData = count > 0;
+        this.samplesReceived++;
         this.dataUpdateCallback(this.serverData);
+    }
+
+    private onControlMessage(text: string) {
+        let message: any;
+        try {
+            message = JSON.parse(text);
+        } catch {
+            console.warn('bridge sent unparseable text', text);
+            return;
+        }
+
+        if (message?.t === 'hello') this.bridge = message as BridgeInfo;
+        this.controlMessageCallback(message);
+    }
+
+    /** Send a JSON message to the bridge. False if the socket is not open. */
+    public send(message: object): boolean {
+        if (!this.isConnected) return false;
+        this.connection.send(JSON.stringify(message));
+        return true;
     }
 
     private connect() {
@@ -201,5 +274,42 @@ export class DataClient {
      */
     get hasData() {
         return this.receivedData;
+    }
+
+    /** The latest sample, verbatim. Read alongside `slots` for what each is. */
+    get values(): Float32Array {
+        return this.serverData;
+    }
+
+    /**
+     * What every slot in `values` is, from the bridge's hello. Before that
+     * arrives (or against an older bridge) it falls back to the names this dash
+     * was constructed with, which have no units to offer.
+     */
+    get slots(): SlotInfo[] {
+        if (this.bridge) return this.bridge.slots;
+
+        // Memoised: callers compare by identity to detect a layout change, so
+        // handing back a fresh array each frame would look like constant churn.
+        if (!this.fallbackSlots) {
+            this.fallbackSlots = this.ecuVarsConfig.map((slot) => ({
+                slot,
+                source: slot,
+                label: slot,
+                unit: '',
+                comment: '',
+                size: 0,
+                decimals: 1,
+            }));
+        }
+        return this.fallbackSlots;
+    }
+
+    get bridgeInfo(): BridgeInfo | null {
+        return this.bridge;
+    }
+
+    get sampleCount(): number {
+        return this.samplesReceived;
     }
 }

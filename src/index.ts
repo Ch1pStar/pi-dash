@@ -1,4 +1,5 @@
 import './assets/styles/main.css';
+import './assets/styles/service.css';
 import { App } from './App';
 
 declare global {

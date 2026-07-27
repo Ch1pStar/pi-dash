@@ -12,10 +12,12 @@ import { WebSocketServer, WebSocket } from 'ws';
 
 import { DEFAULT_REPLAY, DIST_DIR, ECU_FILE, LOGGED_VARS, PORT, SERIAL_BAUD } from './config.ts';
 import { loadEcuFile, type EcuVariable } from './ecu.ts';
+import { describeSlots } from './slots.ts';
 import { ProtoDecoder, ProtoType, type ProtoFrame } from './proto.ts';
 import { SampleDecoder, toDashFrame } from './sample.ts';
 import { ReplaySource, SerialSource, type Source } from './sources.ts';
 import { commands, CommandName, CommandStatus, EventCode } from './commands.ts';
+import { MockControl, PicoControl, SERVICE_OPS, type ServiceBackend } from './control.ts';
 
 interface Options {
     replay: string | null;
@@ -153,13 +155,70 @@ async function main() {
         ? new SerialSource(options.serial, SERIAL_BAUD)
         : new ReplaySource(options.replay!, { loop: options.loop, speed: options.speed });
 
+    // Diagnostic requests from the service screen. With a capture there is
+    // nothing to ask, so canned answers keep that screen developable - see
+    // control.ts.
+    const control: ServiceBackend = source instanceof SerialSource
+        ? new PicoControl(source)
+        : new MockControl();
+
     const http = createServer((request, response) => serveStatic(request.url ?? '/', response));
     const wss = new WebSocketServer({ server: http });
+
+    const slots = describeSlots(ecu);
 
     let clients = 0;
     wss.on('connection', (socket) => {
         clients++;
         console.log(`[ws]     client connected (${clients})`);
+
+        // The sample stream stays pure binary; everything else on this socket is
+        // JSON text, which is what lets one connection carry both without a
+        // length field or a second port.
+        socket.send(JSON.stringify({
+            t: 'hello',
+            mock: control.mock,
+            source: source.description,
+            ecuFile: ECU_FILE,
+            rateMs: options.rate,
+            slots,
+        }));
+
+        socket.on('message', (raw, isBinary) => {
+            if (isBinary) return;
+
+            let request: any;
+            try {
+                request = JSON.parse(raw.toString());
+            } catch {
+                return;
+            }
+            if (request?.t !== 'req' || typeof request.op !== 'string') return;
+
+            const respond = (payload: Record<string, unknown>) => {
+                if (socket.readyState === WebSocket.OPEN) {
+                    socket.send(JSON.stringify({ t: 'res', id: request.id, op: request.op, ...payload }));
+                }
+            };
+
+            if (!(SERVICE_OPS as readonly string[]).includes(request.op)) {
+                respond({ ok: false, error: `unknown service operation "${request.op}"` });
+                return;
+            }
+
+            console.log(`[service] ${request.op}${control.mock ? ' (mock)' : ''}`);
+            control.run(request.op, request.args ?? {}).then(
+                (result) => {
+                    console.log(`[service] ${request.op}: ${result.ok ? 'ok' : `FAILED - ${result.error}`}`);
+                    respond(result as unknown as Record<string, unknown>);
+                },
+                (error: Error) => {
+                    console.error(`[service] ${request.op}: ${error.message}`);
+                    respond({ ok: false, error: error.message });
+                },
+            );
+        });
+
         socket.on('close', () => {
             clients--;
             console.log(`[ws]     client disconnected (${clients})`);
@@ -170,6 +229,14 @@ async function main() {
         const payload = Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength);
         for (const client of wss.clients) {
             if (client.readyState === WebSocket.OPEN) client.send(payload);
+        }
+    };
+
+    /** Out-of-band text for the service screen's console. Never sample data. */
+    const broadcastJson = (message: Record<string, unknown>) => {
+        const text = JSON.stringify(message);
+        for (const client of wss.clients) {
+            if (client.readyState === WebSocket.OPEN) client.send(text);
         }
     };
 
@@ -202,6 +269,7 @@ async function main() {
             for (const waiter of [...waiters]) {
                 if (waiter.match(frame)) waiter.done(true);
             }
+            control.onFrame(frame);
 
             switch (frame.type) {
                 case ProtoType.Sample: {
@@ -221,9 +289,12 @@ async function main() {
                     break;
                 }
 
-                case ProtoType.Log:
-                    console.log(`[pico]   ${Buffer.from(frame.data).toString('latin1')}`);
+                case ProtoType.Log: {
+                    const line = Buffer.from(frame.data).toString('latin1');
+                    console.log(`[pico]   ${line}`);
+                    broadcastJson({ t: 'log', line });
                     break;
+                }
 
                 case ProtoType.Event: {
                     const code = frame.data[0];
@@ -234,6 +305,7 @@ async function main() {
                         : code === EventCode.OperationFailed ? 'operation FAILED'
                         : `unknown (0x${code.toString(16)})`;
                     console.log(`[event]  ${name}${detail ? ` (0x${detail.toString(16)})` : ''}`);
+                    broadcastJson({ t: 'event', code, detail, name });
                     break;
                 }
 

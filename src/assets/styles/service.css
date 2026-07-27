@@ -1,0 +1,438 @@
+/* Service screen: a DOM overlay above the PIXI canvas.
+ *
+ * Colours are the dash's own (see src/config.ts dashComponentsConfig): #03A050
+ * green, #fdfed5 text, #1C1E1B background. The LCD font is deliberately NOT used
+ * here - it is a 7-segment face with no real M or T, which is why "LAMBDA" once
+ * rendered as "LAñbdA". Numbers use a monospace face so columns line up and
+ * minus signs survive.
+ *
+ * Sizes assume the 1024x600 panel but nothing is pinned to it: the layout is
+ * flex/grid throughout and the tiles reflow on a bigger screen. Tap targets are
+ * kept at 44px or more, because on the car this is a touchscreen. */
+
+.svc-root {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    background: #101210;
+    color: #fdfed5;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 15px;
+    overflow: hidden;
+}
+
+.svc-hidden {
+    display: none !important;
+}
+
+/* --- header ------------------------------------------------------------- */
+
+.svc-header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 10px 16px;
+    background: #1C1E1B;
+    border-bottom: 2px solid #03A050;
+    flex: 0 0 auto;
+}
+
+.svc-title {
+    font-size: 22px;
+    letter-spacing: 4px;
+    flex: 1 1 auto;
+}
+
+.svc-link {
+    font-size: 13px;
+    letter-spacing: 2px;
+    color: #03A050;
+}
+
+.svc-link--down {
+    color: #ff5a4a;
+}
+
+.svc-badge {
+    font-size: 12px;
+    letter-spacing: 2px;
+    padding: 4px 8px;
+    border: 1px solid #d8a400;
+    color: #d8a400;
+    border-radius: 4px;
+}
+
+/* --- buttons ------------------------------------------------------------ */
+
+.svc-button,
+.svc-tile {
+    font-family: inherit;
+    color: #fdfed5;
+    background: #22261F;
+    border: 1px solid #3a4136;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.svc-button {
+    min-height: 44px;
+    padding: 0 18px;
+    font-size: 15px;
+    letter-spacing: 2px;
+}
+
+.svc-button:hover:not(:disabled) {
+    border-color: #03A050;
+}
+
+.svc-button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.svc-button--on {
+    background: #03A050;
+    color: #101210;
+}
+
+.svc-button--danger {
+    border-color: #7a4a2a;
+}
+
+/* Armed: the second tap of a clear actually erases something. */
+.svc-button--armed {
+    background: #b03a20;
+    border-color: #ff5a4a;
+}
+
+.svc-launcher {
+    position: fixed;
+    right: 14px;
+    bottom: 14px;
+    z-index: 9;
+    min-height: 44px;
+    padding: 0 18px;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 14px;
+    letter-spacing: 3px;
+    color: #fdfed5;
+    background: rgba(28, 30, 27, 0.85);
+    border: 1px solid #03A050;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.svc-back {
+    min-width: 96px;
+}
+
+/* --- menu --------------------------------------------------------------- */
+
+.svc-content {
+    flex: 1 1 auto;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.svc-menu {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 14px;
+    padding: 18px;
+    align-content: start;
+    overflow-y: auto;
+}
+
+.svc-tile {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: flex-start;
+    text-align: left;
+    padding: 20px;
+    min-height: 110px;
+}
+
+.svc-tile:hover {
+    border-color: #03A050;
+}
+
+.svc-tile-title {
+    font-size: 20px;
+    letter-spacing: 3px;
+}
+
+.svc-tile-summary {
+    font-size: 13px;
+    color: #999999;
+}
+
+.svc-tile--soon {
+    opacity: 0.65;
+}
+
+/* --- page shell --------------------------------------------------------- */
+
+.svc-page {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px 18px 18px;
+    overflow-y: auto;
+}
+
+.svc-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    flex: 0 0 auto;
+}
+
+.svc-status {
+    font-size: 13px;
+    color: #999999;
+    min-height: 18px;
+    flex: 0 0 auto;
+}
+
+.svc-status--error {
+    color: #ff5a4a;
+}
+
+.svc-status--ok {
+    color: #03A050;
+}
+
+.svc-note {
+    font-size: 12px;
+    color: #d8a400;
+}
+
+.svc-panel {
+    border: 1px solid #3a4136;
+    border-radius: 6px;
+    padding: 14px;
+    background: #181B17;
+}
+
+.svc-panel--grow {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.svc-panel-title {
+    font-size: 12px;
+    letter-spacing: 3px;
+    color: #999999;
+    margin-bottom: 10px;
+}
+
+.svc-prose {
+    margin: 0 0 12px;
+    max-width: 70ch;
+    line-height: 1.5;
+    color: #cfd2c6;
+}
+
+.svc-hero {
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 26px;
+    letter-spacing: 2px;
+}
+
+.svc-subtle {
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: #7f857a;
+    margin-top: 6px;
+    word-break: break-all;
+}
+
+/* --- live data table ---------------------------------------------------- */
+
+.svc-rows {
+    flex: 1 1 auto;
+    overflow-y: auto;
+}
+
+.svc-row {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    padding: 6px 8px;
+    border-bottom: 1px solid #23271f;
+}
+
+.svc-row--head {
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: #999999;
+    border-bottom: 1px solid #3a4136;
+    flex: 0 0 auto;
+}
+
+.svc-cell {
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+.svc-cell--name {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    font-family: Arial, Helvetica, sans-serif;
+}
+
+.svc-name {
+    font-size: 15px;
+}
+
+.svc-subname {
+    font-size: 12px;
+    color: #7f857a;
+}
+
+.svc-cell--value {
+    flex: 0 0 110px;
+    text-align: right;
+    font-size: 17px;
+}
+
+.svc-cell--unit {
+    flex: 0 0 70px;
+    font-size: 12px;
+    color: #999999;
+}
+
+.svc-cell--minmax {
+    flex: 0 0 90px;
+    text-align: right;
+    font-size: 13px;
+    color: #999999;
+}
+
+/* --- fault codes -------------------------------------------------------- */
+
+.svc-dtc-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.svc-dtc {
+    border: 1px solid #3a4136;
+    border-left: 4px solid #03A050;
+    border-radius: 4px;
+    padding: 12px 14px;
+    background: #181B17;
+}
+
+.svc-dtc--mil {
+    border-left-color: #ff5a4a;
+}
+
+.svc-dtc-head {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+
+.svc-dtc-code {
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 20px;
+    letter-spacing: 2px;
+}
+
+.svc-dtc-desc {
+    font-size: 15px;
+    color: #cfd2c6;
+}
+
+.svc-dtc-detail {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.svc-tag {
+    font-size: 11px;
+    letter-spacing: 1px;
+    padding: 3px 8px;
+    border: 1px solid #3a4136;
+    border-radius: 3px;
+    color: #999999;
+}
+
+.svc-tag--mil {
+    border-color: #ff5a4a;
+    color: #ff5a4a;
+}
+
+.svc-tag--raw {
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+.svc-tag--soon {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    border-color: #d8a400;
+    color: #d8a400;
+}
+
+.svc-empty {
+    color: #999999;
+    padding: 20px 4px;
+}
+
+/* --- facts and log ------------------------------------------------------ */
+
+.svc-facts {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.svc-fact {
+    display: flex;
+    gap: 14px;
+    align-items: baseline;
+}
+
+.svc-fact-name {
+    flex: 0 0 120px;
+    font-size: 12px;
+    letter-spacing: 1px;
+    color: #999999;
+}
+
+.svc-fact-value {
+    flex: 1 1 auto;
+    font-size: 14px;
+    color: #cfd2c6;
+    word-break: break-word;
+}
+
+.svc-log {
+    flex: 1 1 auto;
+    min-height: 120px;
+    overflow-y: auto;
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.45;
+    color: #9fb79a;
+}
+
+.svc-log-line {
+    white-space: pre-wrap;
+    word-break: break-word;
+}

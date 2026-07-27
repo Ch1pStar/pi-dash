@@ -14,6 +14,11 @@ Two halves live here:
 gauges from the bridge, verified in a real browser: speed, RPM, coolant, voltage, throttle,
 AFR, EGT, boost, IAT and knock. 21 variables are logged at 30Hz.
 
+A **service screen** now sits over the dash — live data, fault codes, ECU info,
+session control — reachable from the SERVICE button or the `S` key. It works
+against replay and canned answers; no part of it has met an ECU yet. See
+[The service screen](#the-service-screen).
+
 **The one link never exercised is the physical wire between the Pico and the Pi.** Framing
 is proven on both sides in software; no byte has crossed GP0/GP1. See
 [Verified vs not](#verified-vs-not).
@@ -53,7 +58,7 @@ The order is declared in **two places that must agree**:
 - `server/src/config.ts` → `DASH_SLOTS`
 - `src/App.ts` → the `ecuVarsConfig` array passed to `DataClient`
 
-The list is 20 entries, 1:1 with `LOGGED_VARS`. Highlights and traps:
+The list is 21 entries, 1:1 with `LOGGED_VARS`. Highlights and traps:
 
 | Slot | ECU variable | Note |
 |------|--------------|------|
@@ -89,6 +94,17 @@ The `.ecu` file lives in `server/ecu/` (override with the `ECU_FILE` env var).
 `DataClient`'s getters look their index up **by name** from `ecuVarsConfig`
 rather than hardcoding it, so a reordering mismatch degrades to a wrong-but-
 consistent read rather than silently swapping gauges. Keep it that way.
+
+`ecuVarsConfig` was 20 entries against the server's 21 for a while, so `cpuLoad`
+was being received and dropped on the floor. It is listed now: the service screen
+shows every channel, and a short list there loses the tail silently.
+
+**The same socket also carries JSON text**, in both directions — the service
+screen's request/response channel, plus the bridge's `hello`, `log` and `event`
+messages. Binary is sample data and nothing else, which is what lets one
+connection carry both. `DataClient.onMessage` branches on `typeof data ===
+'string'` **first**: `new Float32Array("...")` yields an empty array, which would
+look exactly like a lost stream and blank the dash.
 
 ## Running it
 
@@ -129,7 +145,12 @@ src/
     DigiFiz.ts      The layout: what gauge goes where, and the set* API
   components/       RPM, Speedo, VerticalGauge, DigitsField, TextField,
                     StatusField, ClockField, ButtonSwitch
-  assets/           images, LCD font, (unused) sounds and spine animations
+  service/          The service screen - a DOM overlay, not PIXI. See below
+    ServiceScreen.ts  Shell: launcher, header, menu, navigation
+    ServiceClient.ts  Request/response + the rolling Pico log
+    ServicePage.ts    The interface every screen implements, plus el()/button()
+    pages/            One file per screen, and index.ts is the whole registry
+  assets/           images, LCD font, service.css, (unused) sounds and spine
 ```
 
 Data flows one way: `DataClient` accumulates the latest sample, `App`'s ticker
@@ -219,9 +240,79 @@ change how fast anything moves. The dash stores *targets* in `set*()` and only m
 Filters reset on `setActive(false)` — otherwise a needle keeps easing toward a value that
 is no longer being reported.
 
+## The service screen
+
+A menu of diagnostic functions over the dashboard: **SERVICE** in the corner, or
+the `S` key. `Escape` goes back one level and then out. `src/service/`.
+
+**It is DOM, not PIXI.** The dashboard is gauges — continuous values that want a
+renderer — while this is lists, long fault descriptions and buttons big enough to
+hit on a touchscreen, all of which the browser does better than anything we would
+write in `Container` and `Text`. The canvas keeps rendering underneath and
+nothing about the dash changes when it opens. `service.css` uses the dash's own
+colours but **not** the LCD font: it is a 7-segment face with no real M or T,
+which is why `LAMBDA` once came out as `LAñbdA`.
+
+| Screen | Does | Asks the ECU? |
+|--------|------|---------------|
+| LIVE DATA | Every logged channel with units and min/max, VCDS "measuring blocks" style | No — reads the stream already arriving, so it costs the ECU nothing |
+| FAULT CODES | Read (0x18) and clear (0x14), decoded | Yes |
+| ECU INFO | Identification string (0x1A 0x9B) and what the bridge is talking to | Yes |
+| SESSION | Connect / install handler / stream, plus the Pico's log | Yes |
+| HEALTH CHECK | Placeholder, tile marked SOON | Not built |
+
+**Adding a screen is one file plus one line.** Implement `ServicePage` in
+`src/service/pages/`, add its factory to `SERVICE_PAGES` in `pages/index.ts`. The
+shell owns navigation, the header, the mock badge and the per-frame `update`
+call; a page owns only its own body. Pages are built on first visit and kept, so
+min/max, the last read and the log survive navigating away.
+
+**LIVE DATA cannot pick arbitrary channels**, and this is not an oversight:
+choosing different channels means re-sending the variable list, which changes the
+sample layout under the running dashboard. It shows what `LOGGED_VARS` says is
+being logged. Min/max are held since the last reset because the one thing a
+screen cannot do is be watched while you are driving.
+
+### The control channel
+
+Requests are JSON on the dashboard's own WebSocket (`{t:'req', id, op, args}` →
+`{t:'res', id, op, ok, data}`). `server/src/control.ts` turns each into a Pico
+command frame and waits for the answer. Two things shape it:
+
+1. **A RESPONSE frame carries no service id.** The firmware forwards
+   `KWP2000Response.data`, which is everything *after* the response SID, so a
+   reply cannot be matched to its request by content. Requests are therefore
+   **serialised on the bridge** — one in flight — and the reply is whichever
+   RESPONSE arrives first. Nothing else on the link produces one: samples are
+   SAMPLE frames and the heartbeat does not report.
+2. **A failure arrives in three shapes.** EVENT operation-failed when the ECU
+   rejects or times out; ACK with a non-zero status when the Pico cannot queue
+   the command; and — with no ECU session at all — *only a log line*, because
+   core 0 drops the command before it reaches the wire. All three are matched, so
+   a dead link reports itself in milliseconds instead of sitting out the timeout.
+
+Decoding is the bridge's job, as everywhere else here: `server/src/dtc.ts` is a
+port of the firmware's DTC tables (`k_line_kwp/src/kline/kwp2000.c`), which
+decodes only to its own USB console. Nothing keeps the two in step — **when a
+code is confirmed against this ECU, add it in both places.**
+
+`server/src/slots.ts` sends the browser what each Float32Array slot *is* — name,
+unit, comment, decimals — in the bridge's `hello`. The browser has always known
+the order; this is the metadata it would otherwise have to duplicate from a
+`.ecu` file it does not have.
+
+### Mock mode
+
+In replay mode there is no Pico to ask, so `MockControl` answers with the bench
+ECU's **real** fault codes (P0113, P0118, P0562, P0600, P0685, P0238) encoded as
+ECU bytes and run through the *real* decoder — the screen sees the exact shape
+live data takes. Every answer is tagged `mock: true` and the header shows a
+**MOCK DATA** badge. This is what makes the screen developable with nothing
+attached, the same reason `ReplaySource` exists.
+
 ## Verified vs not
 
-Verified, and re-checkable with `cd server && npm run verify` (85 checks):
+Verified, and re-checkable with `cd server && npm run verify` (112 checks):
 
 - **Framing** against vectors emitted by the *firmware's own* `proto.c`
   (`server/test/vectorgen.c` links the real C source). If the TypeScript port
@@ -253,6 +344,16 @@ Verified, and re-checkable with `cd server && npm run verify` (85 checks):
   what a stationary engine reports. Big-endian it would read 0.504. That capture
   is pinned in `verify.ts`.
 
+- **Fault-code decoding**, against a hand-built 0x18 reply carrying the bench
+  ECU's own six codes: the J2012 letter from the top two bits, the descriptions,
+  the status byte's state/symptom/MIL/test bits, and the truncation guard (a
+  reply too short for the count it declares yields only the codes present and
+  says so). Plus the mock backend, which routes through the same decoder.
+- **The service screen itself, in a real browser** against the replay bridge:
+  menu, live data at ~20Hz with correct units and min/max, fault codes read and
+  the two-tap clear, ECU id, the session controls, `Escape` and the launcher.
+  Clean console, and the dash carries on rendering underneath.
+
 **Not verified:**
 
 - **The Pico↔Pi UART has never carried a byte.** Nothing has been wired to
@@ -261,6 +362,13 @@ Verified, and re-checkable with `cd server && npm run verify` (85 checks):
   it sends are checked byte-for-byte against a known-good list, and the list
   itself was accepted by the real ECU (below), but the sequencing, its timeouts
   and its reaction to failures are unexercised.
+- **No service request has ever reached an ECU.** Everything the service screen
+  has been shown is `MockControl`. What is genuinely untested is the reply
+  matching in `control.ts` — whether a real RESPONSE arrives where it is expected
+  and whether the failure shapes are the ones that actually turn up. Watch two
+  things at the bench in particular: whether 0x18 and 0x1A still answer once the
+  fast-logging handler's service table is live (0x83 does not, so this is not a
+  given), and whether requesting while streaming interleaves cleanly.
 
 ## Next steps
 
@@ -272,14 +380,18 @@ Verified, and re-checkable with `cd server && npm run verify` (85 checks):
    `runStartup()` in `index.ts` already do connect → install handler → set
    variables → start streaming, driven by what the Pico reports rather than by
    fixed sleeps. It has never run against a Pico. `--no-init` disables it.
-3. **Boost gauge** for `plsol`; the icon is already there.
-4. **Recording mode** — replay exists, but nothing writes captures yet. Recording
+3. **Run the service screen against the bench ECU.** Fault codes, ECU id and the
+   session buttons all work against the mock; none has met an ECU. The two open
+   questions are in "Verified vs not". Then fill in HEALTH CHECK, which is a tile
+   and a `ServicePage` away.
+4. **Boost gauge** for `plsol`; the icon is already there.
+5. **Recording mode** — replay exists, but nothing writes captures yet. Recording
    real drives would make the replay library genuinely useful.
-5. **Kiosk deployment** — systemd units for the bridge and Chromium (`cage` or
+6. **Kiosk deployment** — systemd units for the bridge and Chromium (`cage` or
    `--kiosk`), plus `enable_uart=1` and disabling the serial *login shell* on the
    Pi, or getty will hold the port. Check `chrome://gpu` shows hardware
    acceleration; software rasterisation makes PIXI feel bad on a Pi.
-6. **Boost as a gauge, not just digits.** `plsol` (target) alongside `pvdkds_w` (actual)
+7. **Boost as a gauge, not just digits.** `plsol` (target) alongside `pvdkds_w` (actual)
    on one bar would show boost control working or not at a glance.
 
 ## Why PixiJS
