@@ -1,0 +1,33 @@
+{
+    "name": "pi-dash",
+    "version": "0.0.0",
+    "description": "Pi Dash",
+    "main": "src/index.ts",
+    "type": "module",
+    "scripts": {
+        "start": "rollup -c -w",
+        "dev": "rollup -c",
+        "build": "BUILD=production rollup -c",
+        "test": "echo \"Error: no test specified\" && exit 1"
+    },
+    "author": "",
+    "license": "ISC",
+    "dependencies": {
+        "@esotericsoftware/spine-core": "^4.2.58",
+        "@esotericsoftware/spine-pixi-v8": "^4.2.65",
+        "pixi-filters": "^6.1.0",
+        "pixi.js": "^8.11.0"
+    },
+    "devDependencies": {
+        "@rollup/plugin-commonjs": "^28.0.6",
+        "@rollup/plugin-html": "^2.0.0",
+        "@rollup/plugin-node-resolve": "^16.0.1",
+        "@rollup/plugin-terser": "^0.4.4",
+        "@rollup/plugin-typescript": "^12.1.4",
+        "rollup": "^4.45.1",
+        "rollup-plugin-copy": "^3.5.0",
+        "rollup-plugin-css-only": "^4.5.2",
+        "tslib": "^2.8.1",
+        "typescript": "^5.8.3"
+    }
+}
