@@ -1,0 +1,13 @@
+# Normalise line endings: LF in the repo and in the working tree.
+# This project lives on /mnt/c and is edited from both WSL and Windows tools,
+# so pin eol=lf explicitly rather than relying on core.autocrlf / core.eol.
+# Without this, every file committed from Windows shows as wholly modified when
+# touched from WSL, which buries real changes.
+* text=auto eol=lf
+
+# Binary assets: never touch.
+*.png  binary
+*.ttf  binary
+*.woff binary
+*.wav  binary
+*.bin  binary
