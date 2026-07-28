@@ -53,6 +53,12 @@ export class App extends Application
                 'boostAbs', 'boostTarget', 'baro', 'lambda', 'egt', 'iat',
                 'timing', 'knock1', 'knock4', 'knock2', 'knock3', 'injTime',
                 'wastegate', 'maf', 'cpuLoad',
+                // Health-screen channels. They carry -1 unless that screen is
+                // open and has asked the ECU to log them - see HEALTH_VARS in
+                // server/src/config.ts.
+                'fuelTrim', 'misfire1', 'misfire4', 'misfire2', 'misfire3',
+                'o2Dynamics', 'mafModel', 'idleIntegrator', 'o2PostCat',
+                'lambdaTarget',
             ],
         });
 

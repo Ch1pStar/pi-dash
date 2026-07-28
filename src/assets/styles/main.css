@@ -10,3 +10,32 @@
       overflow: hidden;
       background-color: #1C1E1B;
   }
+
+  /* Touchscreen hygiene. This runs on a Waveshare panel in a car, where every
+     browser default meant for a phone is wrong:
+
+     - touch-action: manipulation drops the ~300ms wait for a possible double
+       tap, which otherwise makes every button feel broken;
+     - pinch-zoom and double-tap-zoom would let a stray hand leave the dash
+       zoomed with no way back on a kiosk with no chrome;
+     - long-press selects text and raises a context menu over the gauges;
+     - the grey tap flash is a phone convention that looks like a fault here.
+
+     Deliberately on <html>/<body> rather than a utility class: there is no case
+     in this app where a gesture should behave like a web page. */
+  html,
+  body {
+      touch-action: manipulation;
+      overscroll-behavior: none;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+  }
+
+  /* The one exception: panes that genuinely scroll need to keep panning. */
+  .svc-page,
+  .svc-menu,
+  .svc-rows,
+  .svc-log {
+      touch-action: pan-y;
+  }

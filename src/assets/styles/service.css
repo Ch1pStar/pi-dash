@@ -107,10 +107,14 @@
     border-color: #ff5a4a;
 }
 
+/* Top right, not bottom right. The dash's own content sits low and centre - the
+   speed readout, the digit rows - so the top corner is the one place a button
+   can live without covering a gauge, and it is where a hand reaching from the
+   driver's side arrives first. */
 .svc-launcher {
     position: fixed;
     right: 14px;
-    bottom: 14px;
+    top: 14px;
     z-index: 9;
     min-height: 44px;
     padding: 0 18px;
@@ -245,6 +249,24 @@
     font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
     font-size: 26px;
     letter-spacing: 2px;
+}
+
+/* Amber then red, matching the warning lamps rather than inventing a palette.
+   Used for a reading that is heading somewhere bad, not one that already is. */
+.svc-hero--warn {
+    color: #d8a400;
+}
+
+.svc-hero--alert {
+    color: #ff5a4a;
+}
+
+.svc-fact-value--warn {
+    color: #d8a400;
+}
+
+.svc-fact-value--alert {
+    color: #ff5a4a;
 }
 
 .svc-subtle {
@@ -435,4 +457,135 @@
 .svc-log-line {
     white-space: pre-wrap;
     word-break: break-word;
+}
+
+/* --- health check cards --------------------------------------------------
+   A grid of one card per check rather than a table: each carries a state, a
+   number, a band and sometimes a per-cylinder breakdown, which is more than a
+   row can hold legibly on a 1024x600 panel. */
+
+.svc-checks {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 10px;
+}
+
+.svc-check {
+    padding: 12px 14px;
+    border: 1px solid #262a24;
+    border-left: 3px solid #3a3f38;
+    border-radius: 4px;
+    background: #141713;
+}
+
+/* State lives on the left edge, so a column of cards can be read at a glance
+   without parsing any text. */
+.svc-check--pass  { border-left-color: #03A050; }
+.svc-check--warn  { border-left-color: #d8a400; }
+.svc-check--fail  { border-left-color: #ff5a4a; }
+.svc-check--waiting { border-left-color: #3a3f38; }
+
+.svc-check-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.svc-check-title {
+    font-size: 12px;
+    letter-spacing: 1px;
+    color: #999999;
+}
+
+.svc-check-state {
+    font-size: 11px;
+    letter-spacing: 1px;
+}
+
+.svc-check--pass .svc-check-state  { color: #03A050; }
+.svc-check--warn .svc-check-state  { color: #d8a400; }
+.svc-check--fail .svc-check-state  { color: #ff5a4a; }
+.svc-check--waiting .svc-check-state { color: #6d7269; }
+
+.svc-check-headline {
+    margin-top: 6px;
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 22px;
+    letter-spacing: 1px;
+    color: #cfd2c6;
+}
+
+.svc-check--waiting .svc-check-headline { color: #6d7269; }
+
+.svc-check-detail {
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: #9a9f95;
+}
+
+/* The band: where the reading sits, and how wide healthy is. Shows at a glance
+   whether a pass was comfortable or borderline, which a colour alone cannot. */
+.svc-check-band:empty { display: none; }
+
+.svc-band-track {
+    position: relative;
+    height: 6px;
+    margin-top: 8px;
+    border-radius: 3px;
+    background: #23271f;
+}
+
+.svc-band-good {
+    position: absolute;
+    top: 0;
+    height: 100%;
+    border-radius: 3px;
+    background: #1f4a30;
+}
+
+.svc-band-marker {
+    position: absolute;
+    top: -3px;
+    width: 2px;
+    height: 12px;
+    margin-left: -1px;
+    background: #cfd2c6;
+}
+
+.svc-check-bars:empty { display: none; }
+
+.svc-check-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 5px;
+    font-size: 11px;
+    color: #9a9f95;
+}
+
+.svc-check-bar-label { flex: 0 0 auto; min-width: 44px; }
+
+.svc-check-bar-track {
+    flex: 1 1 auto;
+    height: 5px;
+    border-radius: 3px;
+    background: #23271f;
+    overflow: hidden;
+}
+
+.svc-check-bar-fill {
+    height: 100%;
+    background: #03A050;
+}
+
+.svc-check-bar-fill--bad { background: #ff5a4a; }
+
+.svc-check-bar-value {
+    flex: 0 0 auto;
+    min-width: 62px;
+    text-align: right;
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    color: #cfd2c6;
 }

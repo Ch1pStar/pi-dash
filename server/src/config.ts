@@ -52,7 +52,38 @@ export const LOGGED_VARS = [
     // permanently: it is the live answer to "is the logging hurting the ECU".
     'perffilt_w', // ECU CPU load                           2B
 ] as const;
-export type LoggedVar = (typeof LOGGED_VARS)[number];
+/**
+ * Extra channels the health check screen needs, logged only while it is open.
+ *
+ * They are worth having and not worth paying for permanently: 19 more bytes per
+ * sample is a real cost to the dashboard's rate, and none of them mean anything
+ * to a gauge. Logging them on demand loses nothing, because **every one of these
+ * is ECU-side state rather than something we integrate ourselves** - the misfire
+ * counters and the mixture adaptation carry on accumulating in the ECU whether
+ * anyone is watching or not. Opening the screen reads them; it does not start
+ * them.
+ *
+ * `LOGGED_VARS` + these is 31 of the firmware's 32-variable ceiling
+ * (ME7_MAX_LOG_VARS), so this list is close to full. Adding another means
+ * removing one.
+ */
+export const HEALTH_VARS = [
+    'fra_w',      // multiplicative mixture adaptation       2B  the fuel-trim number
+    'fzabg_w_0',  // misfire count, cylinder 1               2B
+    'fzabg_w_1',  // misfire count, cylinder 4               2B
+    'fzabg_w_2',  // misfire count, cylinder 2               2B
+    'fzabg_w_3',  // misfire count, cylinder 3               2B
+    'dynlsu_w',   // O2 sensor dynamic factor                2B  the ECU's own lazy-sensor measure
+    'msdk_w',     // airflow from the throttle model         2B  second opinion against mshfm_w
+    'dmllri_w',   // idle controller integrator              2B
+    'ushk',       // post-cat O2 sensor voltage              1B
+    'lamsbg_w',   // lambda setpoint                         2B  closed loop needs the target too
+] as const;
+
+/** Everything decodable: the dash set first, so slot indices never move. */
+export const ALL_VARS = [...LOGGED_VARS, ...HEALTH_VARS] as const;
+
+export type LoggedVar = (typeof ALL_VARS)[number];
 
 // Float32Array layout the browser expects, one entry per logged variable. Must
 // match the `ecuVarsConfig` array passed to DataClient in src/App.ts.
@@ -81,6 +112,21 @@ export const DASH_SLOTS = [
     'wastegate',
     'maf',
     'cpuLoad',
+    // Health-screen channels. They sit after the dash's own, so every index
+    // above stays put and a client that only reads the first 21 is unaffected.
+    // They carry -1 whenever the health set is not being logged, which is the
+    // "no data" value DataClient already understands - so the frame is always
+    // the same length and nothing has to be renegotiated when the set changes.
+    'fuelTrim',
+    'misfire1',
+    'misfire4',
+    'misfire2',
+    'misfire3',
+    'o2Dynamics',
+    'mafModel',
+    'idleIntegrator',
+    'o2PostCat',
+    'lambdaTarget',
 ] as const;
 export type DashSlot = (typeof DASH_SLOTS)[number];
 
@@ -106,4 +152,15 @@ export const SLOT_SOURCE: Record<DashSlot, LoggedVar> = {
     wastegate: 'ldtvm',
     maf: 'mshfm_w',
     cpuLoad: 'perffilt_w',
+
+    fuelTrim: 'fra_w',
+    misfire1: 'fzabg_w_0',
+    misfire4: 'fzabg_w_1',
+    misfire2: 'fzabg_w_2',
+    misfire3: 'fzabg_w_3',
+    o2Dynamics: 'dynlsu_w',
+    mafModel: 'msdk_w',
+    idleIntegrator: 'dmllri_w',
+    o2PostCat: 'ushk',
+    lambdaTarget: 'lamsbg_w',
 };

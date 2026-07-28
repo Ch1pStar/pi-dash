@@ -48,6 +48,14 @@ export const SERVICE_OPS = [
     'start-logging',
     'stream-start',
     'stream-stop',
+    // Answered by the bridge itself, never by a backend - see index.ts. It reads
+    // the Pi, not the ECU, so there is nothing for MockControl to stand in for:
+    // the board is equally real in replay mode.
+    'system-info',
+    // Likewise answered in index.ts, which is the only place holding both the
+    // .ecu file and the port. Swaps the logged variable set for the health
+    // screen's extra channels.
+    'health-vars',
 ] as const;
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');

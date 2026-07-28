@@ -3,7 +3,15 @@
 // Both hand raw bytes to the same sink, so the decode path under test in replay
 // is byte-for-byte the one used with real hardware.
 
-import { readFileSync } from 'node:fs';
+import {
+    close,
+    constants as fsConstants,
+    createReadStream,
+    openSync,
+    readFileSync,
+    writeSync,
+} from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { ProtoDecoder, ProtoType } from './proto.ts';
 
 export type ByteSink = (bytes: Uint8Array) => void;
@@ -113,9 +121,64 @@ export class ReplaySource implements Source {
 
 /** The Pico over a UART. serialport is imported lazily so replay-only setups
  *  never need its native build to succeed. */
+/**
+ * Reads the port through plain `fs` on an fd, with `stty` doing the line setup.
+ *
+ * This exists because `serialport`'s native binding **writes but never reads**
+ * on the Pi 5 (measured 2026-07-28, Node 26 / arm64 / kernel 6.18, serialport
+ * 12 and 13 alike): the Pico answered a command sent through it while its own
+ * `data` event stayed silent, and a plain `fs` read of the same device returned
+ * every byte. A dashboard that cannot read the ECU is no dashboard, so the
+ * deployment target does not depend on that binding.
+ */
+class RawTtyPort {
+    private fd: number | null = null;
+    private stream: import('node:fs').ReadStream | null = null;
+
+    open(path: string, baudRate: number, sink: ByteSink): void {
+        // Raw, no echo, no flow control, and a read that returns as soon as one
+        // byte is there — anything else would batch frames into latency.
+        execFileSync('stty', [
+            '-F', path,
+            'raw', '-echo', '-echoe', '-echok', '-crtscts', 'clocal',
+            'min', '1', 'time', '0',
+            String(baudRate),
+        ]);
+
+        // O_NOCTTY: a bridge started from a shell must not adopt the ECU link as
+        // its controlling terminal.
+        this.fd = openSync(path, fsConstants.O_RDWR | fsConstants.O_NOCTTY);
+        this.stream = createReadStream('', { fd: this.fd, autoClose: false });
+        this.stream.on('data', (chunk) => sink(new Uint8Array(chunk as Buffer)));
+        this.stream.on('error', (error: Error) => console.error(`[serial] ${error.message}`));
+    }
+
+    write(bytes: Uint8Array): void {
+        if (this.fd !== null) writeSync(this.fd, bytes);
+    }
+
+    close(): void {
+        this.stream?.destroy();
+        this.stream = null;
+
+        // autoClose is false, so destroying the stream does not close the fd.
+        //
+        // Asynchronous close, not closeSync: closing a tty fd waits for a read
+        // already in flight, and that read is a blocking one on a port that may
+        // never send another byte. closeSync would park the *main thread* there,
+        // which stops the event loop, which stops even a shutdown failsafe timer
+        // from firing - Ctrl-C printed its summary and then hung forever
+        // (measured 2026-07-28). Async, the wait happens in the threadpool and
+        // the process stays responsive enough to exit.
+        if (this.fd !== null) close(this.fd, () => {});
+        this.fd = null;
+    }
+}
+
 export class SerialSource implements Source {
     readonly description: string;
     private port: any = null;
+    private raw: RawTtyPort | null = null;
 
     private readonly path: string;
     private readonly baudRate: number;
@@ -127,6 +190,14 @@ export class SerialSource implements Source {
     }
 
     async start(sink: ByteSink): Promise<void> {
+        // Linux gets the dependency-free path; `serialport` stays for Windows
+        // development, where there is no stty and the binding works.
+        if (process.platform === 'linux') {
+            this.raw = new RawTtyPort();
+            this.raw.open(this.path, this.baudRate, sink);
+            return;
+        }
+
         const { SerialPort } = await import('serialport');
         this.port = new SerialPort({ path: this.path, baudRate: this.baudRate });
         this.port.on('data', (chunk: Buffer) => sink(new Uint8Array(chunk)));
@@ -136,11 +207,20 @@ export class SerialSource implements Source {
     }
 
     async stop(): Promise<void> {
+        if (this.raw) {
+            this.raw.close();
+            this.raw = null;
+            return;
+        }
         await new Promise<void>((resolve) => this.port?.close(() => resolve()) ?? resolve());
     }
 
     /** Send a framed command back to the Pico. */
     write(bytes: Uint8Array): void {
+        if (this.raw) {
+            this.raw.write(bytes);
+            return;
+        }
         this.port?.write(Buffer.from(bytes));
     }
 }

@@ -7,7 +7,7 @@
     "scripts": {
         "dev": "node src/index.ts --replay data/sweep.bin --loop",
         "serial": "node src/index.ts --serial /dev/ttyAMA0",
-        "usb": "node src/index.ts --serial /dev/ttyACM0",
+        "usb": "node src/index.ts --usb /dev/ttyACM0",
         "gen:sweep": "node src/tools/gen-sweep.ts",
         "verify": "node src/tools/verify.ts",
         "typecheck": "tsc --noEmit"

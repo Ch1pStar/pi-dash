@@ -47,8 +47,24 @@ the serial *login shell* (`raspi-config` → Interface → Serial), or getty wil
 hold the port against you. Confirm the device name on a Pi 5 — the GPIO PL011
 and the dedicated debug connector are different devices.
 
-The Pico's own USB is a **text console**, not this protocol. Plugging it in
-directly gives log lines, not frames; use a USB-TTL adapter on GP0/GP1.
+The Pico's own USB comes up as a **text console**, not this protocol — but it can
+carry frames on request, which is how the bench setup runs (2026-07-28):
+
+```bash
+npm run usb        # node src/index.ts --usb /dev/ttyACM0
+```
+
+`--usb` differs from `--serial` only in that it first types `console` then
+`link-usb` at the Pico, moving the host link onto the USB CDC port and muting
+the console that shares it. Sending both words reaches the same state whether
+the Pico was left on the console or still framing from a previous run, which
+matters because restarting the bridge is the common case. On shutdown the bridge
+types `console` again, so plugging a terminal in afterwards gives a console
+rather than an apparently dead device.
+
+`--serial /dev/ttyAMA0` is still the wired path (Pico GP0/GP1 to the Pi's
+GPIO14/15) for a permanent install; it needs no handover, since uart0 carries
+frames from boot.
 
 ## Layout
 

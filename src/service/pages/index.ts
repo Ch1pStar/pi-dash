@@ -4,6 +4,7 @@ import { createFaultCodesPage } from './FaultCodesPage';
 import { createEcuInfoPage } from './EcuInfoPage';
 import { createSessionPage } from './SessionPage';
 import { createHealthCheckPage } from './HealthCheckPage';
+import { createSystemInfoPage } from './SystemInfoPage';
 
 /**
  * The service menu, in the order the buttons appear.
@@ -16,5 +17,6 @@ export const SERVICE_PAGES: ServicePageFactory[] = [
     createFaultCodesPage,
     createEcuInfoPage,
     createSessionPage,
+    createSystemInfoPage,
     createHealthCheckPage,
 ];

@@ -1,6 +1,7 @@
 // Bridge: Pico frames in, Float32Array dash frames out over WebSocket.
 //
-//   usage: node src/index.ts [--replay <file>] [--serial <dev>] [--loop] [--speed N]
+//   usage: node src/index.ts [--replay <file>] [--serial <dev>] [--usb <dev>]
+//                            [--loop] [--speed N]
 //
 // Defaults to replaying data/sweep.bin on a loop, so `npm run dev` gives a
 // moving dashboard with no hardware attached.
@@ -10,7 +11,16 @@ import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
 
-import { DEFAULT_REPLAY, DIST_DIR, ECU_FILE, LOGGED_VARS, PORT, SERIAL_BAUD } from './config.ts';
+import {
+    ALL_VARS,
+    DEFAULT_REPLAY,
+    DIST_DIR,
+    ECU_FILE,
+    HEALTH_VARS,
+    LOGGED_VARS,
+    PORT,
+    SERIAL_BAUD,
+} from './config.ts';
 import { loadEcuFile, type EcuVariable } from './ecu.ts';
 import { describeSlots } from './slots.ts';
 import { ProtoDecoder, ProtoType, type ProtoFrame } from './proto.ts';
@@ -18,10 +28,13 @@ import { SampleDecoder, toDashFrame } from './sample.ts';
 import { ReplaySource, SerialSource, type Source } from './sources.ts';
 import { commands, CommandName, CommandStatus, EventCode } from './commands.ts';
 import { MockControl, PicoControl, SERVICE_OPS, type ServiceBackend } from './control.ts';
+import { readSystemInfo } from './system.ts';
 
 interface Options {
     replay: string | null;
     serial: string | null;
+    /** The port is the Pico's own USB, which starts up as a text console. */
+    usb: boolean;
     loop: boolean;
     speed: number;
     quiet: boolean;
@@ -33,6 +46,7 @@ function parseArgs(argv: string[]): Options {
     const options: Options = {
         replay: null,
         serial: null,
+        usb: false,
         loop: false,
         speed: 1,
         quiet: false,
@@ -47,6 +61,7 @@ function parseArgs(argv: string[]): Options {
         switch (argv[i]) {
             case '--replay': options.replay = argv[++i]; break;
             case '--serial': options.serial = argv[++i]; break;
+            case '--usb': options.serial = argv[++i]; options.usb = true; break;
             case '--loop': options.loop = true; break;
             case '--speed': options.speed = Number(argv[++i]); break;
             case '--quiet': options.quiet = true; break;
@@ -63,6 +78,28 @@ function parseArgs(argv: string[]): Options {
         options.loop = true;
     }
     return options;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Move the Pico's USB port from its text console onto the binary host link.
+ *
+ * The port comes up as a console, so the first thing sent has to be a typed
+ * line, not a frame. "console" first, then "link-usb": that reaches the same
+ * end state whether the Pico was left in console mode or still framing from a
+ * previous run, which matters because restarting the bridge is the single most
+ * common thing anyone does here. In console mode the word "console" is merely
+ * an unknown command; in link mode it is the escape back.
+ */
+async function switchPicoToUsbLink(port: SerialSource): Promise<void> {
+    console.log('[usb]    switching the Pico USB port to host-link frames');
+    const line = (text: string) => port.write(new TextEncoder().encode(`\n${text}\n`));
+
+    line('console');
+    await sleep(150);
+    line('link-usb');
+    await sleep(250);
 }
 
 /**
@@ -139,7 +176,16 @@ function serveStatic(url: string, response: import('node:http').ServerResponse):
         return;
     }
 
-    response.writeHead(200, { 'Content-Type': MIME[extname(path)] ?? 'application/octet-stream' });
+    // no-store, because the kiosk browser keeps a persistent profile and will
+    // otherwise serve a cached bundle after a rebuild. The symptom is nasty to
+    // diagnose: the dashboard renders normally from the old JS while some newer
+    // part of the page is quietly missing - a service menu with no tiles in it,
+    // in the case that cost an hour here (2026-07-28). Nothing is gained by
+    // caching a few hundred KB served over loopback.
+    response.writeHead(200, {
+        'Content-Type': MIME[extname(path)] ?? 'application/octet-stream',
+        'Cache-Control': 'no-store, must-revalidate',
+    });
     createReadStream(path).pipe(response);
 }
 
@@ -147,9 +193,24 @@ async function main() {
     const options = parseArgs(process.argv.slice(2));
 
     const ecu = loadEcuFile(ECU_FILE);
-    const samples = new SampleDecoder(ecu);
+
+    // Two layouts, chosen per frame by payload length rather than by tracking
+    // which set we last asked for. Switching sets is a KWP round trip, so there
+    // is always a window where samples in the old layout are still arriving;
+    // keying off a flag would decode those against the wrong layout and produce
+    // plausible garbage. The two sizes differ, so the bytes identify themselves.
+    const samples = new SampleDecoder(ecu, LOGGED_VARS);
+    const healthSamples = new SampleDecoder(ecu, ALL_VARS);
+    const decoderFor = (payload: Uint8Array) =>
+        payload.length - 6 === healthSamples.sampleSize ? healthSamples : samples;
+
+    if (samples.sampleSize === healthSamples.sampleSize) {
+        throw new Error('dash and health layouts are the same size; they cannot be told apart');
+    }
+
     console.log(`[ecu]    ${ecu.size} variables from ${ECU_FILE}`);
-    console.log(`[ecu]    sample is ${samples.sampleSize} bytes`);
+    console.log(`[ecu]    sample is ${samples.sampleSize} bytes` +
+        `, ${healthSamples.sampleSize} bytes with health channels`);
 
     const source: Source = options.serial
         ? new SerialSource(options.serial, SERIAL_BAUD)
@@ -166,6 +227,19 @@ async function main() {
     const wss = new WebSocketServer({ server: http });
 
     const slots = describeSlots(ecu);
+
+    // Which set the ECU was last told to log. Tracked only so the extra channels
+    // can be given back when nobody is watching - the decoder never consults it,
+    // because it reads the layout out of each frame's length instead.
+    let healthVarsActive = false;
+
+    const setLoggedVars = (port: SerialSource, on: boolean) => {
+        const layout = (on ? ALL_VARS : LOGGED_VARS).map((name) => ecu.get(name)!);
+        console.log(`[service] health-vars ${on ? 'on' : 'off'} (${layout.length} variables)`);
+        port.write(commands.setLogVars(layout));
+        healthVarsActive = on;
+        return layout;
+    };
 
     let clients = 0;
     wss.on('connection', (socket) => {
@@ -206,6 +280,40 @@ async function main() {
                 return;
             }
 
+            // Handled here rather than by a backend: it reads this machine, not
+            // the ECU, so it must answer for real even in replay mode - and it
+            // must not be logged as a "(mock)" service call, which would be the
+            // wrong thing to tell someone reading a temperature.
+            // Also answered here rather than by a backend: it needs the .ecu
+            // file to turn names into addresses, and the serial source to send
+            // on, neither of which control.ts has.
+            if (request.op === 'health-vars') {
+                if (!(source instanceof SerialSource)) {
+                    // Replay has already been told what to log, permanently.
+                    respond({ ok: false, error: 'no Pico: cannot change the logged variables' });
+                    return;
+                }
+
+                const layout = setLoggedVars(source, Boolean(request.args?.on));
+
+                // Deliberately not waiting for the ECU to confirm. The decoder
+                // picks its layout from each frame's length, so the screen works
+                // correctly from whichever sample arrives next either way, and a
+                // health page that hangs on a slow ECU would be worse than one
+                // that fills in a moment later.
+                respond({ ok: true, data: { count: layout.length } });
+                return;
+            }
+
+            if (request.op === 'system-info') {
+                try {
+                    respond({ ok: true, data: readSystemInfo() });
+                } catch (error) {
+                    respond({ ok: false, error: (error as Error).message });
+                }
+                return;
+            }
+
             console.log(`[service] ${request.op}${control.mock ? ' (mock)' : ''}`);
             control.run(request.op, request.args ?? {}).then(
                 (result) => {
@@ -222,6 +330,17 @@ async function main() {
         socket.on('close', () => {
             clients--;
             console.log(`[ws]     client disconnected (${clients})`);
+
+            // The health screen gives its extra channels back when you leave it,
+            // but only if the browser lives long enough to say so. A kiosk that
+            // is killed, reloaded or crashed while that screen is open would
+            // otherwise leave the ECU logging 31 variables forever, quietly
+            // costing sample rate with nothing on screen to explain it. Nobody
+            // watching means nobody needs them.
+            if (clients === 0 && healthVarsActive && source instanceof SerialSource) {
+                console.log('[service] last client gone, releasing the health channels');
+                setLoggedVars(source, false);
+            }
         });
     });
 
@@ -273,7 +392,7 @@ async function main() {
 
             switch (frame.type) {
                 case ProtoType.Sample: {
-                    const sample = samples.decode(frame.data);
+                    const sample = decoderFor(frame.data).decode(frame.data);
                     if (!sample) break;
 
                     broadcast(toDashFrame(sample));
@@ -331,16 +450,35 @@ async function main() {
 
     // Only with a real Pico on the other end: a capture cannot be told what to
     // log, and has already been told.
-    if (source instanceof SerialSource && options.init) {
+    if (source instanceof SerialSource) {
         const layout = LOGGED_VARS.map((name) => ecu.get(name)!);
-        runStartup(source, layout, options.rate, wait).catch((error) => {
+        (async () => {
+            if (options.usb) await switchPicoToUsbLink(source);
+            if (options.init) await runStartup(source, layout, options.rate, wait);
+        })().catch((error: Error) => {
             console.error(`[init]   ${error.message}`);
         });
     }
 
     const shutdown = async () => {
+        // Ctrl-C must always end the process, even if the orderly path below
+        // stalls. Closing the serial fd can block on a read already in flight in
+        // libuv's threadpool, and a bridge that prints its summary, releases the
+        // port and then sits there forever is worse than an abrupt exit: the next
+        // run looks fine while a stale process still owns the socket.
+        // unref'd so it never keeps an otherwise-finished process alive.
+        setTimeout(() => process.exit(0), 1000).unref();
+
         console.log(`\n[bridge] ${delivered} samples delivered, ` +
             `${decoder.stats.crcErrors} CRC errors, ${decoder.stats.shortFrames} short frames`);
+
+        // Leave the port as we found it, so plugging a terminal in after a run
+        // gives a console rather than an apparently dead device.
+        if (options.usb && source instanceof SerialSource) {
+            source.write(new TextEncoder().encode('\nconsole\n'));
+            await sleep(100);
+        }
+
         await source.stop();
         wss.close();
         http.close();
