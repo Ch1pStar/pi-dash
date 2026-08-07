@@ -10,6 +10,10 @@ Two halves live here:
 - **`server/`** — the bridge: ECU frames in, dashboard data out. Has its own
   [README](server/README.md) with operational detail.
 
+[**POWER.md**](POWER.md) is the plan for getting 12 V from the car into the Pi,
+the screen and the Pico, and for starting and stopping them with the ignition.
+Nothing in it is built yet.
+
 **Status (2026-07-27): works end to end on replayed data.** The dashboard renders live
 gauges from the bridge, verified in a real browser: speed, RPM, coolant, voltage, throttle,
 AFR, EGT, boost, IAT and knock. 21 variables are logged at 30Hz.
@@ -390,7 +394,8 @@ Verified, and re-checkable with `cd server && npm run verify` (112 checks):
 6. **Kiosk deployment** — systemd units for the bridge and Chromium (`cage` or
    `--kiosk`), plus `enable_uart=1` and disabling the serial *login shell* on the
    Pi, or getty will hold the port. Check `chrome://gpu` shows hardware
-   acceleration; software rasterisation makes PIXI feel bad on a Pi.
+   acceleration; software rasterisation makes PIXI feel bad on a Pi. Power and
+   ignition sequencing are planned separately in [POWER.md](POWER.md).
 7. **Boost as a gauge, not just digits.** `plsol` (target) alongside `pvdkds_w` (actual)
    on one bar would show boost control working or not at a glance.
 
